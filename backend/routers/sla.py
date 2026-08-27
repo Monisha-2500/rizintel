@@ -1,11 +1,12 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from typing import Dict, List
 from services.data_service import data_service
+from auth import get_current_user, AuthenticatedUser
 
 router = APIRouter(prefix="/sla", tags=["SLA monitoring"])
 
 @router.get("", response_model=Dict[str, List[Dict]])
-def get_sla():
+def get_sla(current_user: AuthenticatedUser = Depends(get_current_user)):
     """Retrieve findings categorized by their SLA state."""
     findings = data_service.get_findings()
     groups = {"BREACHED": [], "AT_RISK": [], "ON_TRACK": [], "MET": []}

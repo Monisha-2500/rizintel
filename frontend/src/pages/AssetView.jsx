@@ -604,23 +604,37 @@ export default function AssetView() {
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
-    Promise.all([getAssets()]).then(([a]) => {
-      setAssets(a);
-      if (a.length > 0) {
-        const cleanTarget = targetAssetId ? targetAssetId.toLowerCase().replace(/[^a-z0-9]/g, '') : '';
-        const match = targetAssetId
-          ? a.find(x =>
-              x.asset_id?.toLowerCase() === targetAssetId.toLowerCase() ||
-              x.display_name?.toLowerCase().includes(targetAssetId.toLowerCase()) ||
-              (cleanTarget && x.asset_id?.toLowerCase().replace(/[^a-z0-9]/g, '').includes(cleanTarget)) ||
-              (cleanTarget && cleanTarget.includes(x.asset_id?.toLowerCase().replace(/[^a-z0-9]/g, ''))) ||
-              x.findings?.some(f => f.detail?.asset_context?.asset_name?.toLowerCase().includes(targetAssetId.toLowerCase()))
-            )
-          : null;
-        setSelectedAsset(match || a[0]);
-      }
-      setLoading(false);
-    });
+    let cancelled = false;
+    const loadAssets = () => {
+      setLoading(true);
+      getAssets().then(a => {
+        if (cancelled) return;
+        setAssets(a);
+        if (a.length > 0) {
+          const cleanTarget = targetAssetId ? targetAssetId.toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+          const match = targetAssetId
+            ? a.find(x =>
+                x.asset_id?.toLowerCase() === targetAssetId.toLowerCase() ||
+                x.display_name?.toLowerCase().includes(targetAssetId.toLowerCase()) ||
+                (cleanTarget && x.asset_id?.toLowerCase().replace(/[^a-z0-9]/g, '').includes(cleanTarget)) ||
+                (cleanTarget && cleanTarget.includes(x.asset_id?.toLowerCase().replace(/[^a-z0-9]/g, ''))) ||
+                x.findings?.some(f => f.detail?.asset_context?.asset_name?.toLowerCase().includes(targetAssetId.toLowerCase()))
+              )
+            : null;
+          setSelectedAsset(match || a[0]);
+        }
+        setLoading(false);
+      }).catch(() => {
+        if (!cancelled) setLoading(false);
+      });
+    };
+
+    loadAssets();
+    window.addEventListener('rizintel-datamode-change', loadAssets);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('rizintel-datamode-change', loadAssets);
+    };
   }, [targetAssetId]);
 
   // Filtered Assets

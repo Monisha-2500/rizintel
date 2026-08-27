@@ -69,20 +69,30 @@ export default function FindingsQueue() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const urlQuery = searchParams.get('q') || searchParams.get('search') || '';
-  const [search,      setSearch]      = useState(urlQuery);
-  const [riskLevel,   setRiskLevel]   = useState('');
-  const [confidence,  setConfidence]  = useState('');
-  const [criticality, setCriticality] = useState('');
-  const [exposure,    setExposure]    = useState('');
-  const [kev,         setKev]         = useState('');
-  const [sla,         setSla]         = useState('');
-  const [status,      setStatus]      = useState('');
-  const [sorting,     setSorting]     = useState('risk_desc');
+  const [search,          setSearch]          = useState(urlQuery);
+  const [debouncedSearch, setDebouncedSearch] = useState(urlQuery);
+  const [riskLevel,       setRiskLevel]       = useState('');
+  const [confidence,      setConfidence]      = useState('');
+  const [criticality,     setCriticality]     = useState('');
+  const [exposure,        setExposure]        = useState('');
+  const [kev,             setKev]             = useState('');
+  const [sla,             setSla]             = useState('');
+  const [status,          setStatus]          = useState('');
+  const [sorting,         setSorting]         = useState('risk_desc');
+
+  // Debounce search query changes to prevent unnecessary array filtering while typing
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   // Keep search in sync if URL query parameter changes
   useEffect(() => {
     const q = searchParams.get('q') || searchParams.get('search') || '';
     setSearch(q);
+    setDebouncedSearch(q);
   }, [searchParams]);
 
   // Update URL params when local search changes
@@ -124,8 +134,8 @@ export default function FindingsQueue() {
 
     let result = [...findings];
 
-    if (search.trim()) {
-      result = result.filter(f => matchesFinding(f, search));
+    if (debouncedSearch.trim()) {
+      result = result.filter(f => matchesFinding(f, debouncedSearch));
     }
 
     if (riskLevel)   result = result.filter(f => (f.risk_level ?? '').toUpperCase() === riskLevel);

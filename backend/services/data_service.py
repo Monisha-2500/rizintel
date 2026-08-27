@@ -43,21 +43,56 @@ class DataService:
         else:
             self._summary_cache = {}
 
-    def get_findings(self) -> List[FindingSchema]:
+    def get_findings(self, source: Optional[str] = None) -> List[FindingSchema]:
+        src = (source or "").strip().upper()
+        if src in {"LIVE", "INTEGRATED"}:
+            try:
+                from routers.integration import _pipeline_cache
+                return _pipeline_cache.get("findings", [])
+            except Exception:
+                return []
         return self._findings_cache
 
-    def get_finding_by_id(self, finding_id: str) -> Optional[FindingSchema]:
-        for f in self._findings_cache:
-            if f.finding_id.lower() == finding_id.lower():
-                return f
-        # Also check dynamic integration pipeline cache if available
+    def get_finding_by_id(self, finding_id: str, source: Optional[str] = None) -> Optional[FindingSchema]:
+        """
+        Source-aware finding lookup.
+        - source='LIVE' or 'INTEGRATED': looks ONLY in live pipeline cache (_pipeline_cache). NEVER falls back to mock.
+        - source='MOCK': looks ONLY in mock findings cache (_findings_cache).
+        - source='FALLBACK': looks in mock findings cache (derived fallback).
+        - source=None: checks live cache first, then mock cache.
+        """
+        clean_id = (finding_id or "").strip().lower()
+        src = (source or "").strip().upper()
+
+        if src in {"LIVE", "INTEGRATED"}:
+            try:
+                from routers.integration import _pipeline_cache
+                for f in _pipeline_cache.get("findings", []):
+                    if f.finding_id.lower() == clean_id:
+                        return f
+            except Exception:
+                pass
+            return None  # STRICT: never fall back to mock when LIVE source requested
+
+        if src in {"MOCK", "FALLBACK"}:
+            for f in self._findings_cache:
+                if f.finding_id.lower() == clean_id:
+                    return f
+            return None
+
+        # If source is unspecified: check LIVE first, then MOCK
         try:
             from routers.integration import _pipeline_cache
             for f in _pipeline_cache.get("findings", []):
-                if f.finding_id.lower() == finding_id.lower():
+                if f.finding_id.lower() == clean_id:
                     return f
         except Exception:
             pass
+
+        for f in self._findings_cache:
+            if f.finding_id.lower() == clean_id:
+                return f
+
         return None
 
     def get_dashboard_summary(self) -> Dict:
@@ -70,11 +105,13 @@ class DataService:
         m5_risk_score: int,
         rationale: str = "",
         role: str = "security_analyst",
-        timestamp: Optional[str] = None
+        timestamp: Optional[str] = None,
+        data_source: str = "LIVE",
+        finding_snapshot_hash: str = ""
     ) -> Dict[str, Any]:
         """
         Record a cryptographically chained tamper-evident decision into SQLite.
-        Preserves original M5 risk score separately.
+        Preserves original M5 risk score, data source, and finding state fingerprint.
         """
         return database.insert_audit_event(
             finding_id=finding_id,
@@ -82,7 +119,9 @@ class DataService:
             analyst_action=analyst_action,
             rationale=rationale,
             role=role,
-            timestamp=timestamp
+            timestamp=timestamp,
+            data_source=data_source,
+            finding_snapshot_hash=finding_snapshot_hash
         )
 
     def get_audit_events(self, finding_id: str) -> List[Dict[str, Any]]:
@@ -93,16 +132,55 @@ class DataService:
         """Verify the SHA-256 chain integrity of the audit trail."""
         return database.verify_chain(finding_id)
 
+    def approve_review_finding(
+        self,
+        finding_id: str,
+        assigned_to: Optional[str] = None,
+        source: Optional[str] = None
+    ) -> Optional[FindingSchema]:
+        """Promote a PENDING_REVIEW finding to an active OPEN remediation ticket."""
+        f = self.get_finding_by_id(finding_id, source=source)
+        if not f:
+            return None
+        if f.workflow.status == "PENDING_REVIEW":
+            f.workflow.status = "OPEN"
+            f.workflow.ticket_id = f"TKT-{f.finding_id[-4:]}"
+            f.workflow.sla_status = "ON_TRACK"
+            f.workflow.sla_hours = 24 if f.risk_level in {"CRITICAL", "HIGH"} else 72
+            if assigned_to:
+                f.workflow.assigned_to = assigned_to
+            for stage in f.detail.provenance.journey:
+                if stage.stage == "VALIDATED":
+                    stage.status = "DONE"
+                elif stage.stage == "ASSIGNED":
+                    stage.status = "DONE" if f.workflow.assigned_to else "PENDING"
+        return f
+
     # Backward-compatible helper for feedback endpoints
-    def add_feedback(self, finding_id: str, feedback: Any, m5_score: Optional[int] = None) -> Dict[str, Any]:
+    def add_feedback(
+        self,
+        finding_id: str,
+        feedback: Any,
+        m5_score: Optional[int] = None,
+        source: Optional[str] = None,
+        actor_role: Optional[str] = None
+    ) -> Dict[str, Any]:
         action = getattr(feedback, "analyst_action", None) or getattr(feedback, "analyst_decision", None) or "ACCEPT_PRIORITY"
         reason = getattr(feedback, "rationale", None) or getattr(feedback, "reason", "") or ""
-        role = getattr(feedback, "role", "security_analyst") or "security_analyst"
+        role = actor_role or getattr(feedback, "role", "security_analyst") or "security_analyst"
         ts = getattr(feedback, "timestamp", None)
+        data_source = getattr(feedback, "data_source", None) or source or "LIVE"
         
+        f = self.get_finding_by_id(finding_id, source=data_source)
         if m5_score is None:
-            f = self.get_finding_by_id(finding_id)
             m5_score = f.risk_score if f else 0
+
+        from models import compute_finding_fingerprint
+        snapshot_hash = getattr(feedback, "finding_snapshot_hash", None) or (compute_finding_fingerprint(f) if f else "")
+
+        # If finding was in PENDING_REVIEW and analyst confirmed/accepted, promote to OPEN
+        if action in {"ACCEPT_PRIORITY", "ESCALATE", "CONFIRM"}:
+            self.approve_review_finding(finding_id, source=data_source)
 
         event = self.add_audit_event(
             finding_id=finding_id,
@@ -110,7 +188,9 @@ class DataService:
             m5_risk_score=m5_score,
             rationale=reason,
             role=role,
-            timestamp=ts
+            timestamp=ts,
+            data_source=data_source,
+            finding_snapshot_hash=snapshot_hash
         )
         return {"success": True, "event": event, "feedback": event}
 
@@ -119,4 +199,5 @@ class DataService:
 
 # Singleton instance
 data_service = DataService()
+
 

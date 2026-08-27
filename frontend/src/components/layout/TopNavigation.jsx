@@ -1,19 +1,19 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, ListChecks, Server, Clock,
   BarChart3, Bell, Shield, Moon, Sun,
   AlertTriangle, ShieldAlert, Clock4, TrendingUp,
-  CheckCircle2, X, CheckCheck, Info
+  CheckCircle2, X, CheckCheck, Info, LogOut, Lock, UserCheck, Key
 } from 'lucide-react';
 
 import {
   ROLES,
   getCurrentUser,
-  setCurrentUser,
+  logout,
   DATA_MODES,
+  RUNTIME_STATUS,
   getDataMode,
-  setDataMode
+  setDataMode,
+  getRuntimeStatus,
 } from '../../services/findingsService';
 
 const NAV_ITEMS = [
@@ -95,6 +95,7 @@ export default function TopNavigation() {
   const [currentUser, setCurUser] = useState(() => getCurrentUser());
   const [showRoleMenu, setShowRoleMenu] = useState(false);
   const [dataMode, setMode] = useState(() => getDataMode());
+  const [runtimeStatus, setRuntime] = useState(() => getRuntimeStatus());
 
   useEffect(() => {
     const handleAuthChange = () => {
@@ -102,12 +103,19 @@ export default function TopNavigation() {
     };
     const handleDataModeChange = (e) => {
       setMode(e.detail?.mode || getDataMode());
+      setRuntime(getRuntimeStatus());
+    };
+    const handleRuntimeStatusChange = (e) => {
+      setRuntime(e.detail?.status || getRuntimeStatus());
+      setMode(e.detail?.mode || getDataMode());
     };
     window.addEventListener('rizintel-auth-change', handleAuthChange);
     window.addEventListener('rizintel-datamode-change', handleDataModeChange);
+    window.addEventListener('rizintel-runtimestatus-change', handleRuntimeStatusChange);
     return () => {
       window.removeEventListener('rizintel-auth-change', handleAuthChange);
       window.removeEventListener('rizintel-datamode-change', handleDataModeChange);
+      window.removeEventListener('rizintel-runtimestatus-change', handleRuntimeStatusChange);
     };
   }, []);
 
@@ -115,17 +123,12 @@ export default function TopNavigation() {
     const nextMode = dataMode === DATA_MODES.INTEGRATED ? DATA_MODES.MOCK : DATA_MODES.INTEGRATED;
     setDataMode(nextMode);
     setMode(nextMode);
+    setRuntime(getRuntimeStatus());
   };
 
-  const handleSelectRole = (roleId) => {
-    const names = {
-      VIEWER: 'Auditor View',
-      ANALYST: 'SA Analyst',
-      SECURITY_LEAD: 'SOC Lead',
-      ADMIN: 'Sec Admin',
-    };
-    setCurrentUser(roleId, names[roleId] || 'User');
+  const handleLogout = () => {
     setShowRoleMenu(false);
+    logout();
   };
 
   const [darkMode, setDarkMode] = useState(() => {
@@ -248,39 +251,98 @@ export default function TopNavigation() {
 
         {/* Right Controls */}
         <div className="nav-right">
-          {/* Data Mode Switch (Live Integrated vs Safe Mock Fallback) */}
+          {/* Data Mode Switch (Live Integrated vs Honest Mock Fallback) */}
           <div className="data-mode-toggle-wrap">
-            <button
-              id="data-mode-switch-btn"
-              className={`data-mode-pill ${dataMode === DATA_MODES.INTEGRATED ? 'mode-live' : 'mode-mock'}`}
-              onClick={handleToggleDataMode}
-              title={`Active Data Mode: ${dataMode === DATA_MODES.INTEGRATED ? 'Real Integrated Pipeline (M1→M7 APIs)' : 'Mock Dataset (Fallback)'}. Click to switch mode.`}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '4px 10px',
-                borderRadius: '20px',
-                fontSize: '11.5px',
-                fontWeight: '600',
-                cursor: 'pointer',
-                border: dataMode === DATA_MODES.INTEGRATED ? '1px solid rgba(34, 197, 94, 0.45)' : '1px solid rgba(148, 163, 184, 0.35)',
-                backgroundColor: dataMode === DATA_MODES.INTEGRATED ? (darkMode ? 'rgba(34, 197, 94, 0.15)' : 'rgba(34, 197, 94, 0.08)') : (darkMode ? 'rgba(148, 163, 184, 0.15)' : 'rgba(148, 163, 184, 0.08)'),
-                color: dataMode === DATA_MODES.INTEGRATED ? '#16A34A' : '#64748B',
-                transition: 'all 0.2s ease',
-              }}
-            >
-              <span
-                style={{
-                  width: '7px',
-                  height: '7px',
-                  borderRadius: '50%',
-                  backgroundColor: dataMode === DATA_MODES.INTEGRATED ? '#22C55E' : '#94A3B8',
-                  boxShadow: dataMode === DATA_MODES.INTEGRATED ? '0 0 6px #22C55E' : 'none',
-                }}
-              />
-              <span>{dataMode === DATA_MODES.INTEGRATED ? 'Live M1→M7' : 'Mock Fallback'}</span>
-            </button>
+            {(() => {
+              const statusConfig = {
+                [RUNTIME_STATUS.LIVE]: {
+                  label: 'Live M1→M7',
+                  dotColor: '#22C55E',
+                  glow: '0 0 6px #22C55E',
+                  border: '1px solid rgba(34, 197, 94, 0.45)',
+                  bg: darkMode ? 'rgba(34, 197, 94, 0.15)' : 'rgba(34, 197, 94, 0.08)',
+                  color: '#16A34A',
+                  className: 'mode-live',
+                  title: 'Active Data Mode: Live M1→M7 (Connected to live pipeline APIs). Click to switch to Mock.',
+                },
+                [RUNTIME_STATUS.MOCK]: {
+                  label: 'Mock Data',
+                  dotColor: '#94A3B8',
+                  glow: 'none',
+                  border: '1px solid rgba(148, 163, 184, 0.35)',
+                  bg: darkMode ? 'rgba(148, 163, 184, 0.15)' : 'rgba(148, 163, 184, 0.08)',
+                  color: '#64748B',
+                  className: 'mode-mock',
+                  title: 'Active Data Mode: Mock Data (Offline demo dataset). Click to switch to Live.',
+                },
+                [RUNTIME_STATUS.FALLBACK]: {
+                  label: 'Mock Fallback',
+                  dotColor: '#F59E0B',
+                  glow: '0 0 6px #F59E0B',
+                  border: '1px solid rgba(245, 158, 11, 0.45)',
+                  bg: darkMode ? 'rgba(245, 158, 11, 0.15)' : 'rgba(245, 158, 11, 0.08)',
+                  color: '#D97706',
+                  className: 'mode-fallback',
+                  title: 'Active Data Mode: Mock Fallback (Live backend API unavailable, showing fallback mock data). Click to retry.',
+                },
+                [RUNTIME_STATUS.CONNECTING]: {
+                  label: 'Connecting...',
+                  dotColor: '#3B82F6',
+                  glow: '0 0 6px #3B82F6',
+                  border: '1px solid rgba(59, 130, 246, 0.45)',
+                  bg: darkMode ? 'rgba(59, 130, 246, 0.15)' : 'rgba(59, 130, 246, 0.08)',
+                  color: '#2563EB',
+                  className: 'mode-connecting',
+                  title: 'Connecting to live backend pipeline...',
+                },
+                [RUNTIME_STATUS.ERROR]: {
+                  label: 'Live Unavailable',
+                  dotColor: '#EF4444',
+                  glow: '0 0 6px #EF4444',
+                  border: '1px solid rgba(239, 68, 68, 0.45)',
+                  bg: darkMode ? 'rgba(239, 68, 68, 0.15)' : 'rgba(239, 68, 68, 0.08)',
+                  color: '#DC2626',
+                  className: 'mode-error',
+                  title: 'Live backend pipeline unavailable. Click to switch to Mock.',
+                },
+              };
+
+              const currentConfig = statusConfig[runtimeStatus] || statusConfig[RUNTIME_STATUS.FALLBACK];
+
+              return (
+                <button
+                  id="data-mode-switch-btn"
+                  className={`data-mode-pill ${currentConfig.className}`}
+                  onClick={handleToggleDataMode}
+                  title={currentConfig.title}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '4px 10px',
+                    borderRadius: '20px',
+                    fontSize: '11.5px',
+                    fontWeight: '600',
+                    cursor: 'pointer',
+                    border: currentConfig.border,
+                    backgroundColor: currentConfig.bg,
+                    color: currentConfig.color,
+                    transition: 'all 0.2s ease',
+                  }}
+                >
+                  <span
+                    style={{
+                      width: '7px',
+                      height: '7px',
+                      borderRadius: '50%',
+                      backgroundColor: currentConfig.dotColor,
+                      boxShadow: currentConfig.glow,
+                    }}
+                  />
+                  <span>{currentConfig.label}</span>
+                </button>
+              );
+            })()}
           </div>
 
           {/* Dark Mode Toggle */}
@@ -394,55 +456,74 @@ export default function TopNavigation() {
             )}
           </div>
 
-          {/* RBAC User Profile & Role Switcher */}
+          {/* RBAC User Profile & Authenticated Session Menu */}
           <div className="nav-user-wrapper" ref={roleMenuRef}>
             <button
               className="nav-user-profile"
               onClick={() => setShowRoleMenu(prev => !prev)}
-              title="Click to switch RBAC Role"
-              aria-label="Switch User Role"
+              title="Click to view Authenticated Identity"
+              aria-label="View User Profile"
+              id="nav-user-profile-btn"
             >
-              <div className={`nav-avatar role-${currentUser.role.toLowerCase()}`}>
+              <div className={`nav-avatar role-${(currentUser.role || 'ANALYST').toLowerCase()}`}>
                 {currentUser.role === 'VIEWER' ? 'VR' :
                  currentUser.role === 'SECURITY_LEAD' ? 'SL' :
                  currentUser.role === 'ADMIN' ? 'AD' : 'SA'}
               </div>
               <div className="nav-user-info">
                 <span className="nav-user-name">{currentUser.name}</span>
-                <span className={`nav-user-role-badge badge-${currentUser.config.badge}`}>
-                  {currentUser.config.shortLabel}
+                <span className={`nav-user-role-badge badge-${currentUser.config?.badge || 'blue'}`}>
+                  {currentUser.config?.shortLabel || currentUser.role}
                 </span>
               </div>
             </button>
 
-            {/* Role Dropdown */}
+            {/* Authenticated Profile Dropdown */}
             {showRoleMenu && (
-              <div className="role-dropdown-panel fade-in">
+              <div className="role-dropdown-panel auth-profile-panel fade-in" role="menu">
                 <div className="role-dropdown-header">
                   <div className="role-dropdown-title">
                     <Shield size={14} className="text-purple" />
-                    <span>Role-Based Access Control (RBAC)</span>
+                    <span>Authenticated Identity</span>
                   </div>
-                  <p className="role-dropdown-subtitle">Switch active identity to test backend-enforced permissions</p>
+                  <p className="role-dropdown-subtitle">Verified by HMAC-SHA256 JWT Token</p>
                 </div>
 
-                <div className="role-options-list">
-                  {Object.values(ROLES).map(r => {
-                    const isSelected = r.id === currentUser.role;
-                    return (
-                      <button
-                        key={r.id}
-                        className={`role-option-card ${r.id.toLowerCase()}${isSelected ? ' active' : ''}`}
-                        onClick={() => handleSelectRole(r.id)}
-                      >
-                        <div className="role-card-top">
-                          <span className={`role-pill badge-${r.badge}`}>{r.shortLabel}</span>
-                          {isSelected && <span className="role-active-check">Active ✓</span>}
-                        </div>
-                        <p className="role-card-desc">{r.description}</p>
-                      </button>
-                    );
-                  })}
+                {/* Active User Card */}
+                <div className="auth-profile-details">
+                  <div className="auth-user-header">
+                    <div className={`nav-avatar large role-${(currentUser.role || 'ANALYST').toLowerCase()}`}>
+                      {currentUser.role === 'VIEWER' ? 'VR' :
+                       currentUser.role === 'SECURITY_LEAD' ? 'SL' :
+                       currentUser.role === 'ADMIN' ? 'AD' : 'SA'}
+                    </div>
+                    <div className="auth-user-text">
+                      <div className="auth-name-row">
+                        <span className="auth-display-name">{currentUser.name}</span>
+                        <span className={`role-pill badge-${currentUser.config?.badge || 'blue'}`}>
+                          {currentUser.config?.shortLabel || currentUser.role}
+                        </span>
+                      </div>
+                      <span className="auth-user-email">{currentUser.email || `${currentUser.name.toLowerCase().replace(' ', '.')}@rizintel.demo`}</span>
+                    </div>
+                  </div>
+
+                  <div className="auth-permissions-summary">
+                    <span className="permissions-title">RBAC Authority Scope:</span>
+                    <p className="permissions-desc">{currentUser.config?.description || 'Standard analyst permissions.'}</p>
+                  </div>
+                </div>
+
+                {/* Logout Button */}
+                <div className="auth-menu-footer">
+                  <button
+                    className="auth-signout-btn"
+                    onClick={handleLogout}
+                    id="btn-nav-logout"
+                  >
+                    <LogOut size={14} />
+                    <span>Sign Out</span>
+                  </button>
                 </div>
               </div>
             )}

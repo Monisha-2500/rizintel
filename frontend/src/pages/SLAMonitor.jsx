@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getSLAItems } from '../services/slaService';
+import { getFindings } from '../services/findingsService';
 import {
   Clock, AlertTriangle, AlertCircle, CheckCircle2, ShieldCheck,
   Zap, Shield, Code, Globe, Server, Database, ArrowUpRight,
@@ -245,6 +246,75 @@ export default function SLAMonitor() {
   const [findings, setFindings] = useState(DEFAULT_SLA_FINDINGS);
   const [activeView, setActiveView] = useState('overview'); // 'overview' | 'kanban' | 'team'
   const [escalatedMap, setEscalatedMap] = useState({});
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadData = () => {
+      getFindings().then(liveFindings => {
+        if (cancelled) return;
+        if (Array.isArray(liveFindings) && liveFindings.length > 0) {
+          const mapped = liveFindings.map((f) => {
+            const rawStatus = (f.workflow?.sla_status || 'ON_TRACK').toUpperCase();
+            let sla_status = 'ON TRACK';
+            let time_type = 'on_track';
+            let time_remaining = 'Within SLA';
+            let sla_pct = 75;
+
+            if (rawStatus === 'SLA_BREACHED' || rawStatus === 'BREACHED') {
+              sla_status = 'BREACHED';
+              time_type = 'breached';
+              time_remaining = 'Breached';
+              sla_pct = 0;
+            } else if (rawStatus === 'APPROACHING_BREACH' || rawStatus === 'AT_RISK' || rawStatus === 'AT RISK') {
+              sla_status = 'AT RISK';
+              time_type = 'at_risk';
+              time_remaining = 'Approaching SLA';
+              sla_pct = 20;
+            } else if (rawStatus === 'RESOLVED' || rawStatus === 'MET') {
+              sla_status = 'RESOLVED';
+              time_type = 'resolved';
+              time_remaining = 'Completed';
+              sla_pct = 100;
+            }
+
+            const ownerName = f.workflow?.assigned_to || 'Unassigned';
+            const initials = ownerName.slice(0, 2).toUpperCase();
+
+            return {
+              finding_id: f.finding_id,
+              vulnerability_name: f.vulnerability_name,
+              cve_id: f.cve_id || 'N/A',
+              ticket_id: f.workflow?.ticket_id || `VULN-${f.finding_id.slice(-4)}`,
+              risk_score: f.risk_score,
+              risk_level: f.risk_level,
+              asset_name: f.detail?.asset_context?.asset_name || f.asset_id,
+              asset_type: f.detail?.asset_context?.environment || 'Service',
+              owner: ownerName,
+              owner_avatar: initials,
+              owner_color: '#4338CA',
+              owner_bg: '#E0E7FF',
+              time_remaining,
+              time_type,
+              sla_status,
+              escalation_level: f.workflow?.escalation_level ? `Lvl ${f.workflow.escalation_level}` : 'Standard',
+              icon_type: 'shield',
+              sla_pct,
+            };
+          });
+          setFindings(mapped);
+        }
+      }).catch(() => {
+        // Safe fallback to default SLA findings
+      });
+    };
+
+    loadData();
+    window.addEventListener('rizintel-datamode-change', loadData);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('rizintel-datamode-change', loadData);
+    };
+  }, []);
 
   const breached = findings.filter(f => f.sla_status === 'BREACHED');
   const atRisk = findings.filter(f => f.sla_status === 'AT RISK' || f.sla_status === 'AT_RISK');

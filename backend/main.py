@@ -10,7 +10,7 @@ if backend_dir not in sys.path:
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from routers import findings, dashboard, assets, sla, integration
+from routers import findings, dashboard, assets, sla, integration, auth
 
 logger = logging.getLogger("rizintel")
 
@@ -62,6 +62,7 @@ async def generic_exception_handler(request: Request, exc: Exception):
     )
 
 # Mount Routers
+app.include_router(auth.router, prefix="/api")
 app.include_router(findings.router, prefix="/api")
 app.include_router(dashboard.router, prefix="/api")
 app.include_router(assets.router, prefix="/api")
@@ -69,6 +70,7 @@ app.include_router(sla.router, prefix="/api")
 app.include_router(integration.router, prefix="/api")
 
 @app.get("/health")
+@app.get("/api/health")
 def health_check():
     return {"status": "healthy", "service": "RizIntel M8 Backend"}
 
